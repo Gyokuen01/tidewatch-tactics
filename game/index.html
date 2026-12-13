@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tidewatch Tactics — Hold the Lighthouse Reef</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:Georgia,serif;background:#07131f;color:#e8f0e9}
+header{padding:14px 20px;background:linear-gradient(90deg,#0b2a3d,#123f52);display:flex;justify-content:space-between;align-items:center}
+h1{margin:0;font-size:26px;letter-spacing:1px}h1 span{color:#ffd97a}
+#wrap{display:flex;gap:16px;padding:16px;flex-wrap:wrap;justify-content:center}
+#board{display:grid;grid-template-columns:repeat(9,58px);grid-template-rows:repeat(7,58px);gap:3px;background:#0a2233;padding:8px;border:2px solid #2b6a7a;border-radius:10px}
+.tile{border-radius:6px;position:relative;cursor:pointer;display:flex;align-items:center;justify-content:center;font-size:30px;user-select:none}
+.sand{background:#c9b078}.grass{background:#3f7a4e}.water{background:#1d5f7a}.rock{background:#5a5f66}.reef{background:#7a4a6e}.light{background:#e8d27a}
+.tile.move{outline:3px solid #ffd97a;outline-offset:-3px}.tile.atk{outline:3px solid #ff6b5e;outline-offset:-3px}
+.unit{width:46px;height:46px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:26px;border:3px solid #fff3;position:relative;z-index:2}
+.ally{background:#1f6f8b}.foe{background:#8b2f2f}.done{opacity:.45}.sel{border-color:#ffd97a;box-shadow:0 0 12px #ffd97a}
+.hp{position:absolute;bottom:-7px;left:2px;right:2px;height:6px;background:#0008;border-radius:3px}.hp i{display:block;height:100%;background:#7ee08a;border-radius:3px}
+.foe .hp i{background:#ff8a7a}
+#side{width:320px;background:#0d2436;border:2px solid #2b6a7a;border-radius:10px;padding:14px}
+#side h2{margin:0 0 8px;font-size:18px;color:#ffd97a}
+button{background:#ffd97a;color:#123;border:0;padding:10px 16px;border-radius:8px;font-weight:bold;cursor:pointer;font-size:15px}
+button:hover{background:#ffe6a3}
+#log{height:190px;overflow:auto;background:#07131f;border-radius:8px;padding:8px;font-size:13px;line-height:1.5;margin-top:10px}
+.roster{font-size:13px;line-height:1.7}
+#banner{font-size:20px;font-weight:bold;color:#ffd97a;min-height:28px}
+small{color:#a9c4bb}
+</style></head><body>
+<header><h1>🌊 TIDEWATCH <span>TACTICS</span></h1><div id="turn">Round 1 — Your move</div></header>
+<div id="wrap">
+<div id="board"></div>
+<div id="side">
+<div id="banner">Hold the lighthouse reef!</div>
+<p><small>Click a blue keeper, move on gold tiles, then click a red raider in range to attack. Water &amp; rock block movement. Reef tiles grant +2 defense. Defeat all raiders before they sink your crew.</small></p>
+<div class="roster" id="roster"></div>
+<p><button id="end">End Turn ▶</button> <button id="reset">↺ Restart</button></p>
+<div id="log"></div>
+</div></div>
+<script>
+const W=9,H=7;
+const TERRAIN=[
+"ggsswwwgg","ggrs~w~sg","ggss~~ssg","lsssrrssg","ggss~~ssg","ggrs~w~sg","ggsswwwgg"];
+// g grass s sand w water(block) r rock(block) ~ reef(+def) l lighthouse
+const TNAME={g:"grass",s:"sand",w:"water",r:"rock","~":"reef",l:"light"};
+let units,sel,moved,round,over;
+function fresh(){
+ units=[
+  {id:1,side:"ally",icon:"🧑‍✈️",name:"Captain Mara",x:1,y:3,hp:22,max:22,atk:7,rng:1,mv:3},
+  {id:2,side:"ally",icon:"🏹",name:"Fenn the Archer",x:0,y:1,hp:15,max:15,atk:6,rng:3,mv:3},
+  {id:3,side:"ally",icon:"🔱",name:"Old Bram",x:0,y:5,hp:19,max:19,atk:8,rng:1,mv:2},
+  {id:4,side:"ally",icon:"🪄",name:"Sella Tidecaller",x:1,y:2,hp:14,max:14,atk:7,rng:2,mv:3},
+  {id:5,side:"foe",icon:"🏴‍☠️",name:"Raider Vex",x:7,y:3,hp:20,max:20,atk:6,rng:1,mv:3},
+  {id:6,side:"foe",icon:"🗡️",name:"Cutlass Rue",x:8,y:1,hp:15,max:15,atk:7,rng:1,mv:4},
+  {id:7,side:"foe",icon:"💣",name:"Bomber Cobb",x:8,y:5,hp:15,max:15,atk:6,rng:2,mv:2},
+  {id:8,side:"foe",icon:"🦑",name:"Reef Horror",x:7,y:2,hp:18,max:18,atk:7,rng:1,mv:2},
+ ];
+ sel=null;moved=new Set();round=1;over=false;
+ document.getElementById("log").innerHTML="";
+ log("⚓ Raiders approach the reef. Keepers, to arms!");
+ render();
+}
+const at=(x,y)=>units.find(u=>u.x===x&&u.y===y&&u.hp>0);
+const terr=(x,y)=>TERRAIN[y][x];
+const blocked=(x,y)=>terr(x,y)==="w"||terr(x,y)==="r";
+function reach(u){
+ const seen=new Map([[u.x+","+u.y,0]]),q=[[u.x,u.y,0]],out=[];
+ while(q.length){const[x,y,d]=q.shift();if(d>0)out.push([x,y]);if(d===u.mv)continue;
+  for(const[dx,dy]of[[1,0],[-1,0],[0,1],[0,-1]]){const nx=x+dx,ny=y+dy,k=nx+","+ny;
+   if(nx<0||ny<0||nx>=W||ny>=H||seen.has(k)||blocked(nx,ny)||at(nx,ny))continue;
+   seen.set(k,d+1);q.push([nx,ny,d+1]);}}
+ return out;
+}
+function log(m){const el=document.getElementById("log");el.innerHTML+=m+"<br>";el.scrollTop=el.scrollHeight;}
+function render(){
+ const b=document.getElementById("board");b.innerHTML="";
+ const mv=sel&&!moved.has(sel.id)?reach(sel):[];
+ for(let y=0;y<H;y++)for(let x=0;x<W;x++){
+  const t=document.createElement("div");t.className="tile "+TNAME[terr(x,y)];
+  if(terr(x,y)==="l")t.textContent="🗼";
+  if(mv.some(([mx,my])=>mx===x&&my===y))t.classList.add("move");
+  const u=at(x,y);
+  if(sel&&u&&u.side==="foe"&&Math.abs(u.x-sel.x)+Math.abs(u.y-sel.y)<=sel.rng)t.classList.add("atk");
+  if(u){const d=document.createElement("div");
+   d.className="unit "+u.side+(moved.has(u.id)?" done":"")+(sel===u?" sel":"");
+   d.textContent=u.icon;d.title=u.name+" HP "+u.hp+"/"+u.max;
+   const hp=document.createElement("div");hp.className="hp";
+   hp.innerHTML="<i style='width:"+Math.max(0,u.hp/u.max*100)+"%'></i>";
+   d.appendChild(hp);t.appendChild(d);}
+  t.onclick=()=>click(x,y);b.appendChild(t);
+ }
+ document.getElementById("turn").textContent=over?"Battle over":"Round "+round+" — Your move";
+ document.getElementById("roster").innerHTML=units.filter(u=>u.hp>0)
+  .map(u=>(u.side==="ally"?"🔵":"🔴")+" "+u.icon+" "+u.name+" — HP "+u.hp+"/"+u.max+" · ATK "+u.atk+" · RNG "+u.rng).join("<br>");
+}
+function strike(a,d){
+ let dmg=a.atk+(terr(d.x,d.y)==="~"?-2:0);
+ dmg=Math.max(1,dmg);
+ d.hp-=dmg;
+ log(a.icon+" "+a.name+" hits "+d.icon+" "+d.name+" for "+dmg+(terr(d.x,d.y)==="~"?" (reef cover)":"")+".");
+ if(d.hp<=0)log("💀 "+d.name+" is down!");
+ else if(Math.abs(a.x-d.x)+Math.abs(a.y-d.y)<=d.rng){
+  const c=Math.max(1,Math.floor(d.atk/2));a.hp-=c;
+  log("↩️ "+d.name+" counterattacks for "+c+".");
+  if(a.hp<=0)log("💀 "+a.name+" is down!");
+ }
+}
+function checkEnd(){
+ if(!units.some(u=>u.side==="foe"&&u.hp>0)){over=true;document.getElementById("banner").textContent="🏆 VICTORY — the reef holds!";log("🏆 All raiders defeated in round "+round+"!");return true;}
+ if(!units.some(u=>u.side==="ally"&&u.hp>0)){over=true;document.getElementById("banner").textContent="☠️ DEFEAT — the light goes dark…";log("☠️ The keepers have fallen.");return true;}
+ return false;
+}
+function click(x,y){
+ if(over)return;
+ const u=at(x,y);
+ if(sel&&u&&u.side==="foe"&&Math.abs(u.x-sel.x)+Math.abs(u.y-sel.y)<=sel.rng){
+  strike(sel,u);moved.add(sel.id);sel=null;render();checkEnd();render();return;
+ }
+ if(u&&u.side==="ally"&&!moved.has(u.id)){sel=u;render();return;}
+ if(sel&&!moved.has(sel.id)&&reach(sel).some(([mx,my])=>mx===x&&my===y)){
+  sel.x=x;sel.y=y;log("👣 "+sel.name+" moves to ("+(x+1)+","+(y+1)+").");
+  render();return;
+ }
+}
+function enemyTurn(){
+ if(over)return;
+ for(const e of units.filter(u=>u.side==="foe"&&u.hp>0)){
+  const targets=units.filter(u=>u.side==="ally"&&u.hp>0);
+  if(!targets.length)break;
+  targets.sort((a,b)=>(Math.abs(a.x-e.x)+Math.abs(a.y-e.y))-(Math.abs(b.x-e.x)+Math.abs(b.y-e.y)));
+  let t=targets[0];
+  if(Math.abs(t.x-e.x)+Math.abs(t.y-e.y)>e.rng){
+   const opts=reach(e);
+   opts.sort((a,b)=>(Math.abs(a[0]-t.x)+Math.abs(a[1]-t.y))-(Math.abs(b[0]-t.x)+Math.abs(b[1]-t.y)));
+   if(opts.length){e.x=opts[0][0];e.y=opts[0][1];log("👣 "+e.name+" advances.");}
+  }
+  t=units.filter(u=>u.side==="ally"&&u.hp>0&&Math.abs(u.x-e.x)+Math.abs(u.y-e.y)<=e.rng)
+        .sort((a,b)=>a.hp-b.hp)[0];
+  if(t)strike(e,t);
+  if(checkEnd())break;
+ }
+ round++;moved.clear();sel=null;render();
+ if(!over)log("— Round "+round+" —");
+}
+document.getElementById("end").onclick=()=>{sel=null;render();setTimeout(enemyTurn,250);};
+document.getElementById("reset").onclick=()=>{document.getElementById("banner").textContent="Hold the lighthouse reef!";fresh();};
+fresh();
+</script></body></html>
